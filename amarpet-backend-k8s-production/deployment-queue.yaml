@@ -1,0 +1,44 @@
+# Queue workers, in their own pods.
+# Same image as deployment.yaml; `args: ["queue"]` makes the entrypoint run
+# `php artisan queue:work` only (no nginx, no php-fpm, no scheduler).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: amarpet-backend-queue-production
+  namespace: amarpet
+spec:
+  # Replicas are managed by HorizontalPodAutoscaler (hpa-queue.yaml); keep omitted
+  # so future `kubectl apply` calls do not override autoscaled replica counts.
+  selector:
+    matchLabels:
+      app: amarpet-backend-queue-production
+  template:
+    metadata:
+      labels:
+        app: amarpet-backend-queue-production
+    spec:
+      # queue:work finishes the job it is on when it gets SIGTERM.
+      # Give it longer than the 80s job timeout before Kubernetes kills it.
+      terminationGracePeriodSeconds: 100
+      containers:
+        - name: amarpet-backend-queue-production
+          image: registry.digitalocean.com/appnapglobal/apn081-amarpet-backend-prod:k8s-fpm
+          imagePullPolicy: Always
+          args: ["queue"]
+          envFrom:
+            # Same config and secret as the web pod (same app, same env).
+            - configMapRef:
+                name: amarpet-backend-production
+            - secretRef:
+                name: amarpet-backend-production
+          resources:
+            # Measured locally: one queue:work process is ~25Mi idle, ~75Mi
+            # after jobs, and almost no CPU. It restarts itself above 128Mi.
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "384Mi"
+      imagePullSecrets:
+        - name: regcred

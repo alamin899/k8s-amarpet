@@ -1,0 +1,49 @@
+# Laravel scheduler (`php artisan schedule:work`), in its own pod.
+# Must always be exactly ONE pod: with more, every scheduled command
+# (dashboard:cache-data-clear, products:reindex,
+# delivered-order-promotion-sms:trigger, logs:clean) would run once per pod,
+# and the promotion SMS would be sent twice. So: replicas 1, no HPA, and
+# Recreate so that a rollout never has the old and the new scheduler running
+# together.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: amarpet-backend-scheduler-production
+  namespace: amarpet
+spec:
+  # 0 until the switch from the old server: its scheduler is still running,
+  # and two schedulers send the 14:00 promotion SMS twice. Set to 1 (never
+  # more) at the moment the old container is stopped.
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: amarpet-backend-scheduler-production
+  template:
+    metadata:
+      labels:
+        app: amarpet-backend-scheduler-production
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: amarpet-backend-scheduler-production
+          image: registry.digitalocean.com/appnapglobal/apn081-amarpet-backend-prod:k8s-fpm
+          imagePullPolicy: Always
+          args: ["scheduler"]
+          envFrom:
+            - configMapRef:
+                name: amarpet-backend-production
+            - secretRef:
+                name: amarpet-backend-production
+          resources:
+            # Measured locally: ~45Mi idle. The limit leaves room for the
+            # commands it starts (products:reindex every hour).
+            requests:
+              cpu: "50m"
+              memory: "96Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+      imagePullSecrets:
+        - name: regcred

@@ -1,0 +1,29 @@
+# CPU only: a worker that is busy processing jobs uses CPU, an idle one
+# (sleeping 3s between polls) uses almost none. Memory is left out on purpose,
+# because PHP memory does not go down when more pods are added.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: amarpet-backend-queue-production
+  namespace: amarpet
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: amarpet-backend-queue-production
+  # The old server runs 2 queue:work processes all the time (supervisor
+  # numprocs=2), so 2 is the floor here.
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+    scaleDown:
+      stabilizationWindowSeconds: 300

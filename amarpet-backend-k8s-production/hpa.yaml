@@ -1,0 +1,29 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: amarpet-backend-production
+  namespace: amarpet
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: amarpet-backend-production
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+    # Scale on the php-fpm container only: the nginx container in the same pod
+    # is almost idle and would pull the pod average down.
+    # Memory is left out on purpose: PHP memory does not drop when pods are
+    # added, so a memory target keeps the Deployment pinned at maxReplicas.
+    - type: ContainerResource
+      containerResource:
+        name: cpu
+        container: amarpet-backend-production
+        target:
+          type: Utilization
+          averageUtilization: 70
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+    scaleDown:
+      stabilizationWindowSeconds: 300

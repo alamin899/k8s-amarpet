@@ -1,0 +1,139 @@
+# Backend web pod: php-fpm (app image, port 9000) + nginx (port 80).
+# Queue workers and the scheduler run in their own pods:
+# see deployment-queue.yaml and deployment-scheduler.yaml.
+#
+# Needs the image built from the Dockerfile `production` target (tag k8s-fpm)
+# of APN081-Amarpet-Admin-Panel, branch k8s. The all-in-one image the old
+# server runs (tags v1.x.x) does not work with this file.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: amarpet-backend-production
+  namespace: amarpet
+spec:
+  # Replicas are managed by HorizontalPodAutoscaler (hpa.yaml); keep omitted
+  # so future `kubectl apply` calls do not override autoscaled replica counts.
+  selector:
+    matchLabels:
+      app: amarpet-backend-production
+  template:
+    metadata:
+      labels:
+        app: amarpet-backend-production
+    spec:
+      securityContext:
+        # www-data in the php image; lets php-fpm write to the shared volumes.
+        fsGroup: 82
+
+      initContainers:
+        # nginx has no copy of the code, so hand it the static files
+        # (css, js, images, index.php) from the app image.
+        - name: copy-public
+          image: registry.digitalocean.com/appnapglobal/apn081-amarpet-backend-prod:k8s-fpm
+          imagePullPolicy: Always
+          args: ["sh", "-c", "cp -a /app/public/. /shared-public/"]
+          volumeMounts:
+            - name: public
+              mountPath: /shared-public
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "32Mi"
+            limits:
+              cpu: "200m"
+              memory: "128Mi"
+
+      containers:
+        - name: amarpet-backend-production
+          image: registry.digitalocean.com/appnapglobal/apn081-amarpet-backend-prod:k8s-fpm
+          imagePullPolicy: Always
+          args: ["fpm"]
+          ports:
+            - name: fastcgi
+              containerPort: 9000
+          env:
+            # php-fpm workers per pod. ~60Mi each; keep under the memory limit.
+            - name: FPM_MAX_CHILDREN
+              value: "8"
+          envFrom:
+            - configMapRef:
+                name: amarpet-backend-production
+            - secretRef:
+                name: amarpet-backend-production
+          # The entrypoint builds the config/route caches before php-fpm
+          # starts listening, so "port 9000 open" means "ready for traffic".
+          startupProbe:
+            tcpSocket:
+              port: fastcgi
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            tcpSocket:
+              port: fastcgi
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: fastcgi
+            periodSeconds: 20
+            failureThreshold: 3
+          volumeMounts:
+            # public/storage is a symlink to this path; shared with nginx so
+            # files written to the "public" disk are served.
+            - name: storage-public
+              mountPath: /app/storage/app/public
+          resources:
+            # Measured locally with the k8s-fpm image: ~55Mi idle, ~60Mi per
+            # busy worker (8 workers at most = ~480Mi + master).
+            # The CPU request is what the autoscaler's 70% is a share of, so
+            # do not lower it without changing hpa.yaml.
+            # Re-measure with `kubectl top pod` under real traffic.
+            requests:
+              cpu: "200m"
+              memory: "256Mi"
+            limits:
+              cpu: "1000m"
+              memory: "768Mi"
+
+        - name: amarpet-nginx
+          image: nginx:1.28-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          volumeMounts:
+            - name: nginx-config
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+              readOnly: true
+            - name: public
+              mountPath: /app/public
+              readOnly: true
+            - name: storage-public
+              mountPath: /app/storage/app/public
+              readOnly: true
+          resources:
+            # nginx only forwards to php-fpm and serves small static files.
+            requests:
+              cpu: "20m"
+              memory: "32Mi"
+            limits:
+              cpu: "300m"
+              memory: "128Mi"
+
+      volumes:
+        - name: nginx-config
+          configMap:
+            name: amarpet-backend-nginx-production
+        - name: public
+          emptyDir: {}
+        - name: storage-public
+          emptyDir: {}
+
+      imagePullSecrets:
+        - name: regcred
