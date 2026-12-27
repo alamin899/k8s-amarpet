@@ -1,0 +1,31 @@
+# Settings for the customer site. Values are the ones baked into the
+# production image on 152.42.206.135 (/app/.env).
+# NEXT_PUBLIC_* values are compiled into the JavaScript at build time: the
+# image build needs the same values in .env. Changing one here changes it for
+# server-side code only, until the image is rebuilt.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: amarpet-customer-production
+  namespace: amarpet
+data:
+  APP_DOMAIN: ""
+  NEXT_PUBLIC_API_BASE_URL: ""
+  NEXT_PUBLIC_AMARPET_OFFICE_GOOGLE_MAP_URL: ""
+  NEXT_PUBLIC_AMARPET_REMOTE_PATTERN: ""
+  NEXT_PUBLIC_AMARPET_REMOTE_PATTERN_PORT: ""
+  NEXT_PUBLIC_AMARPET_DIGITALOCEAN_SPACE_REMOTE_PATTERN: ""
+  NEXT_PUBLIC_FACEBOOK_PIXEL_ID: ""
+  NEXT_PUBLIC_GOOGLE_TAG_MANAGER_ID: ""
+  NEXT_PUBLIC_GOOGLE_RECAPTCHA_SITE_KEY: ""
+  NEXT_PUBLIC_SERVER: ""
+  NEXT_PUBLIC_SITE_ABSOLUTE_URL: ""
+  NEXT_PUBLIC_CLARITY_ID: ""
+  NEXTAUTH_URL: ""
+  NEXT_PUBLIC_SENTRY_DSN: ""
+  # Not on the old server. next-auth checks the session against the pod
+  # itself instead of going out through the public address and back.
+  NEXTAUTH_URL_INTERNAL: ""
+  # Not on the old server. Share of server-side requests traced to Sentry
+  # (the old image traces every request). Errors are always reported.
+  SENTRY_TRACES_SAMPLE_RATE: ""

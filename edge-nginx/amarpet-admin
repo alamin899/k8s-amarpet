@@ -1,0 +1,55 @@
+# Copied from the amarpet server (sites-available/admin.amarpet.com) on 2026-12-27.
+# HTTP only until DNS points here; then run:
+#   certbot --nginx --redirect -d admin.amarpet.com
+# AmarPet admin + API -> Envoy Gateway "amarpet-prod" on the DOKS cluster.
+# Changed from the amarpet server:
+#   - proxy_pass: localhost:7081 (docker container) -> the gateway
+#   - maintenance files have "amarpet-" in their names, so the switch only
+#     affects the AmarPet sites on this server
+upstream amarpet_envoy_gateway {
+    # DOKS node private IP : Envoy Gateway NodePort (amarpet-prod, port 80 listener)
+    server 10.104.0.7:30653;
+}
+server {
+    # Real visitor IP behind Cloudflare (same snippet as the robodoc sites).
+    include snippets/robodoc_client_ip.conf;
+
+    server_name admin.amarpet.com;
+
+    access_log /var/log/nginx/admin-amarpet.access.log vector_json;
+    error_log /var/log/nginx/admin-amarpet.error.log;
+
+    deny 160.236.59.112;
+
+    deny 2a03:2880:f800::/48;
+    allow all;
+
+    # === MAINTENANCE MODE CHECK ===
+    # touch /var/www/amarpet-maintenance.on   -> both AmarPet sites show the page
+    if (-f /var/www/amarpet-maintenance.on) {
+        return 503;
+    }
+
+    error_page 503 @maintenance;
+
+    location @maintenance {
+        root /var/www;
+        rewrite ^(.*)$ /amarpet-maintenance.html break;
+    }
+    # === END MAINTENANCE ===
+
+    client_max_body_size 2M;
+
+    location / {
+        proxy_pass http://amarpet_envoy_gateway;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+    }
+
+    listen 80;
+}

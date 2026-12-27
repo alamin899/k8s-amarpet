@@ -1,0 +1,45 @@
+# Copied from the amarpet server (sites-available/amarpet.com) on 2026-12-27.
+# HTTP only until DNS points here; then run:
+#   certbot --nginx --redirect -d amarpet.com -d www.amarpet.com
+# AmarPet customer site -> Envoy Gateway "amarpet-prod" on the DOKS cluster.
+# Changed from the amarpet server:
+#   - proxy_pass: localhost:3081 (docker container) -> the gateway
+#   - maintenance files have "amarpet-" in their names
+#   - the visitor IP headers are passed on (the old config sent only Host)
+server {
+    # Real visitor IP behind Cloudflare (same snippet as the robodoc sites).
+    include snippets/robodoc_client_ip.conf;
+
+    server_name amarpet.com www.amarpet.com;
+
+    access_log /var/log/nginx/amarpet.access.log;
+    error_log /var/log/nginx/amarpet.error.log;
+
+    # === MAINTENANCE MODE CHECK ===
+    if (-f /var/www/amarpet-maintenance.on) {
+        return 503;
+    }
+
+    error_page 503 @maintenance;
+
+    location @maintenance {
+        root /var/www;
+        rewrite ^(.*)$ /amarpet-maintenance.html break;
+    }
+    # === END MAINTENANCE ===
+
+    location / {
+        # DOKS node private IP : Envoy Gateway NodePort (amarpet-prod, port 80 listener)
+        proxy_pass http://10.104.0.7:30653;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache_bypass $http_upgrade;
+    }
+
+    listen 80;
+}

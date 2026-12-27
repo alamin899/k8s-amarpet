@@ -1,0 +1,36 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: amarpet-customer-production
+  namespace: amarpet
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: amarpet-customer-production
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          # An absolute amount per pod, not a percentage of the request: a
+          # Node.js server renders on one thread, so a pod is saturated near
+          # 1000m; scale at half. A percentage of the small request is reached
+          # by ordinary traffic and by every pod start.
+          type: AverageValue
+          averageValue: 500m
+    # Memory is left out on purpose: Node.js memory does not drop when pods
+    # are added, so a memory target keeps the Deployment pinned at maxReplicas.
+  behavior:
+    scaleUp:
+      # The load has to last 60s, so the CPU a new pod uses while starting
+      # does not add more pods.
+      stabilizationWindowSeconds: 60
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300

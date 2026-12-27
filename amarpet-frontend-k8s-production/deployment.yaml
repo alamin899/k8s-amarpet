@@ -1,0 +1,79 @@
+# Customer site: Next.js standalone build (`node server.js`, port 3000).
+# Image from APN081-Amarpet-Customer-Panel, branch k8s, Dockerfile target
+# `k8s`: no .env inside, runs as user node (1000), Node.js heap capped at
+# 384MB.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: amarpet-customer-production
+  namespace: amarpet
+spec:
+  # Replicas are managed by HorizontalPodAutoscaler (hpa.yaml); keep omitted
+  # so future `kubectl apply` calls do not override autoscaled replica counts.
+  selector:
+    matchLabels:
+      app: amarpet-customer-production
+  template:
+    metadata:
+      labels:
+        app: amarpet-customer-production
+    spec:
+      securityContext:
+        # User `node` in the image. fsGroup is not needed: nothing is mounted.
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: amarpet-customer-production
+          image: registry.digitalocean.com/appnapglobal/apn081-amarpet-customer-prod:k8s-standalone
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            # Kubernetes sets HOSTNAME to the pod name; the standalone server
+            # listens on HOSTNAME, so pin it to all interfaces.
+            - name: HOSTNAME
+              value: "0.0.0.0"
+          # No traffic until the server answers; a pod that stops answering is
+          # taken out of the Service (readiness) or restarted (liveness).
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /favicon.png
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          envFrom:
+            - configMapRef:
+                name: amarpet-customer-production
+            - secretRef:
+                name: amarpet-customer-production
+          resources:
+            # The image caps the Node.js heap at 384MB (NODE_OPTIONS in the
+            # Dockerfile); the rest of the limit is for buffers and image
+            # resizing. Measured locally: 85Mi idle, 160-215Mi after 355
+            # page and image requests. The uncapped container on the old
+            # server is at 1.1Gi after six weeks.
+            # If the heap limit is raised, raise the memory limit with it.
+            # Re-measure with `kubectl top pod` under real traffic.
+            requests:
+              cpu: "250m"
+              memory: "320Mi"
+            limits:
+              cpu: "1500m"
+              memory: "768Mi"
+          securityContext:
+            allowPrivilegeEscalation: false
+      imagePullSecrets:
+        - name: regcred
