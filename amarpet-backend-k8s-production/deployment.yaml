@@ -13,6 +13,14 @@ metadata:
 spec:
   # Replicas are managed by HorizontalPodAutoscaler (hpa.yaml); keep omitted
   # so future `kubectl apply` calls do not override autoscaled replica counts.
+  # Rolling update without errors: start the new pod first, and only then
+  # take an old one away.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  minReadySeconds: 5
   selector:
     matchLabels:
       app: amarpet-backend-production
@@ -24,6 +32,8 @@ spec:
       securityContext:
         # www-data in the php image; lets php-fpm write to the shared volumes.
         fsGroup: 82
+      # preStop sleep (15s) + time for running requests to finish.
+      terminationGracePeriodSeconds: 60
 
       initContainers:
         # nginx has no copy of the code, so hand it the static files
@@ -47,7 +57,34 @@ spec:
         - name: amarpet-backend-production
           image: registry.digitalocean.com/appnapglobal/apn081-amarpet-backend-prod:k8s-fpm
           imagePullPolicy: Always
-          args: ["fpm"]
+          # Compile all Blade views before php-fpm starts, so the first
+          # visitors of a new pod do not hit half-written view files (that
+          # showed as "Server Error" in the admin panel during a rollout).
+          # `view:cache` stops on view folders that packages register but
+          # that do not exist, so they are created first; the loop catches
+          # any folder a later package adds. Then the normal fpm start.
+          args:
+            - sh
+            - -c
+            - |
+              cd /app
+              for d in auth products supplier customer order shipping coupon payment slider delivery cart purchase geocode newsletter address message product_question articles pet product_rating; do
+                mkdir -p "resources/views/vendor/$d"
+              done
+              i=0
+              while [ "$i" -lt 30 ]; do
+                i=$((i+1))
+                out=$(php artisan view:cache 2>&1) && { echo "[start] views compiled"; break; }
+                d=$(echo "$out" | grep -o 'The "[^"]*" directory does not exist' | head -1 | cut -d'"' -f2)
+                if [ -n "$d" ]; then mkdir -p "$d"; else echo "[start] WARN: view:cache failed, views compile on first use"; break; fi
+              done
+              exec entrypoint fpm
+          lifecycle:
+            # The pod keeps serving for 15s after it is told to stop: the
+            # gateway needs a few seconds to stop sending it requests.
+            preStop:
+              exec:
+                command: ["sleep", "15"]
           ports:
             - name: fastcgi
               containerPort: 9000
@@ -101,6 +138,10 @@ spec:
           ports:
             - name: http
               containerPort: 80
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "15"]
           readinessProbe:
             tcpSocket:
               port: http
